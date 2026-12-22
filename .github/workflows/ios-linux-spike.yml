@@ -8,45 +8,26 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - name: Facts
-        run: |
-          apt-cache policy libxml2 libxml2-16 2>/dev/null | head -20 || true
-          find / -name 'libxml2.so*' 2>/dev/null | head; find /usr/share/swift -name 'libsourcekitdInProc.so' 2>/dev/null
-          docker --version || true
-      - name: SwiftLint zip
-        run: |
-          mkdir -p /tmp/sl && cd /tmp/sl
-          curl -sSL -o sl.zip https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_amd64.zip
-          echo "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d  sl.zip" | sha256sum -c
-          unzip -q sl.zip
       - name: Fake swift-format (not under test here)
         run: printf '#!/bin/sh\nexit 0\n' > /tmp/sf && chmod +x /tmp/sf
-      - name: (a) apt libxml2 then dynamic
+      - name: Docker image facts
         run: |
-          sudo apt-get update -qq && (sudo apt-get install -y -qq libxml2 || sudo apt-get install -y -qq libxml2-16) 2>&1 | tail -2
-          find / -name 'libxml2.so*' 2>/dev/null | head
-          ldd /tmp/sl/swiftlint | grep -E "not found|xml|sourcekit" || true
-          /tmp/sl/swiftlint version || echo "dynamic still fails"
-          LINUX_SOURCEKIT_LIB_PATH=/usr/share/swift/usr/lib spike/ios-compare.sh /tmp/sl/swiftlint /tmp/sf /tmp/out-a || true
-          cat /tmp/out-a/exits.txt || true; head -3 /tmp/out-a/lint.txt || true
-      - name: (c) static with SourceKit env
+          docker pull -q ghcr.io/realm/swiftlint:0.65.1
+          docker image inspect ghcr.io/realm/swiftlint:0.65.1 --format 'digest={{index .RepoDigests 0}} entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}}'
+          docker run --rm ghcr.io/realm/swiftlint:0.65.1 sh -c 'command -v swiftlint; swiftlint version; ls /usr/lib/libsourcekitdInProc.so /usr/lib/swift 2>&1 | head -3' || true
+      - name: Compare (docker by digest)
         run: |
-          LINUX_SOURCEKIT_LIB_PATH=/usr/share/swift/usr/lib SWIFTLINT_DISABLE_SOURCEKIT=0 spike/ios-compare.sh /tmp/sl/swiftlint-static /tmp/sf /tmp/out-c || true
-          cat /tmp/out-c/exits.txt; head -3 /tmp/out-c/lint.txt
-      - name: (d) docker image
-        run: |
-          start=$(date +%s)
-          docker pull -q ghcr.io/realm/swiftlint:0.65.1 && docker image inspect ghcr.io/realm/swiftlint:0.65.1 --format '{{index .RepoDigests 0}}'
-          echo "pull_seconds=$(( $(date +%s) - start ))"
           cat > /tmp/sl-docker <<'S'
           #!/bin/sh
-          exec docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:$PWD" -v /tmp:/tmp -w "$PWD" ghcr.io/realm/swiftlint:0.65.1 swiftlint "$@"
+          exec docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:$PWD" -v /tmp:/tmp -w "$PWD" ghcr.io/realm/swiftlint@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 swiftlint "$@"
           S
           sed -i 's/^          //' /tmp/sl-docker; chmod +x /tmp/sl-docker
-          spike/ios-compare.sh /tmp/sl-docker /tmp/sf /tmp/out-d || true
-          cat /tmp/out-d/exits.txt; head -3 /tmp/out-d/lint.txt
+          /tmp/sl-docker version
+          spike/ios-compare.sh /tmp/sl-docker /tmp/sf /tmp/out-e || true
+          cat /tmp/out-e/exits.txt; cat /tmp/out-e/lint.txt
+          grep -o "Skipping enabled rule '[a-z_]*'" /tmp/out-e/all-stderr.txt | sort -u || echo "no skipped rules"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ios-linux-out-2
+          name: ios-linux-out-3
           path: /tmp/out-*
