@@ -1,0 +1,40 @@
+name: iOS Linux spike
+on:
+  push:
+    branches: [ios-linux-spike]
+jobs:
+  ios-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Toolchain facts
+        run: |
+          cat /etc/os-release | head -3; uname -m
+          which swift || echo "no swift on PATH"; swift --version || true
+          ls -d /usr/share/swift* 2>/dev/null || true
+          ls "$(dirname "$(readlink -f "$(which swift)")")/../lib" 2>/dev/null | grep -i sourcekit || true
+      - name: SwiftLint Linux binaries
+        run: |
+          mkdir -p /tmp/sl && cd /tmp/sl
+          curl -sSL -o sl.zip https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_amd64.zip
+          echo "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d  sl.zip" | sha256sum -c
+          unzip -q sl.zip; ls -la
+          ldd ./swiftlint | head -20 || true
+          ./swiftlint version || echo "dynamic swiftlint failed"
+          ./swiftlint-static version || echo "static swiftlint failed"
+      - name: Build swift-format (cold)
+        run: |
+          start=$(date +%s)
+          swift build -c release --product swift-format --package-path apps/ios/tools/pi-ios-tools --scratch-path /tmp/sfbuild --force-resolved-versions 2>&1 | tail -5
+          echo "build_seconds=$(( $(date +%s) - start ))"
+          /tmp/sfbuild/release/swift-format --version
+      - name: Compare (dynamic)
+        run: spike/ios-compare.sh /tmp/sl/swiftlint /tmp/sfbuild/release/swift-format /tmp/out-dynamic; cat /tmp/out-dynamic/exits.txt; cat /tmp/out-dynamic/sf-format-hash.txt
+      - name: Compare (static)
+        run: spike/ios-compare.sh /tmp/sl/swiftlint-static /tmp/sfbuild/release/swift-format /tmp/out-static; cat /tmp/out-static/exits.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios-linux-out
+          path: /tmp/out-*
