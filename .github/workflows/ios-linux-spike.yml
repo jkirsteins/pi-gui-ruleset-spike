@@ -14,12 +14,12 @@ jobs:
         run: |
           docker pull -q ghcr.io/realm/swiftlint:0.65.1
           docker image inspect ghcr.io/realm/swiftlint:0.65.1 --format 'digest={{index .RepoDigests 0}} entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}}'
-          docker run --rm ghcr.io/realm/swiftlint:0.65.1 sh -c 'command -v swiftlint; swiftlint version; ls /usr/lib/libsourcekitdInProc.so /usr/lib/swift 2>&1 | head -3' || true
+          docker run --rm --entrypoint sh ghcr.io/realm/swiftlint:0.65.1 -c 'swiftlint version; find / -name "libsourcekitdInProc.so" 2>/dev/null | head -2; env | grep -i sourcekit' || true
       - name: Compare (docker by digest)
         run: |
           cat > /tmp/sl-docker <<'S'
           #!/bin/sh
-          exec docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:$PWD" -v /tmp:/tmp -w "$PWD" ghcr.io/realm/swiftlint@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 swiftlint "$@"
+          exec docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:$PWD" -v /tmp:/tmp -w "$PWD" ghcr.io/realm/swiftlint@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 "$@"
           S
           sed -i 's/^          //' /tmp/sl-docker; chmod +x /tmp/sl-docker
           /tmp/sl-docker version
