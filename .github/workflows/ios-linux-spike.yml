@@ -8,33 +8,45 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - name: Toolchain facts
+      - name: Facts
         run: |
-          cat /etc/os-release | head -3; uname -m
-          which swift || echo "no swift on PATH"; swift --version || true
-          ls -d /usr/share/swift* 2>/dev/null || true
-          ls "$(dirname "$(readlink -f "$(which swift)")")/../lib" 2>/dev/null | grep -i sourcekit || true
-      - name: SwiftLint Linux binaries
+          apt-cache policy libxml2 libxml2-16 2>/dev/null | head -20 || true
+          find / -name 'libxml2.so*' 2>/dev/null | head; find /usr/share/swift -name 'libsourcekitdInProc.so' 2>/dev/null
+          docker --version || true
+      - name: SwiftLint zip
         run: |
           mkdir -p /tmp/sl && cd /tmp/sl
           curl -sSL -o sl.zip https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_amd64.zip
           echo "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d  sl.zip" | sha256sum -c
-          unzip -q sl.zip; ls -la
-          ldd ./swiftlint | head -20 || true
-          ./swiftlint version || echo "dynamic swiftlint failed"
-          ./swiftlint-static version || echo "static swiftlint failed"
-      - name: Build swift-format (cold)
+          unzip -q sl.zip
+      - name: Fake swift-format (not under test here)
+        run: printf '#!/bin/sh\nexit 0\n' > /tmp/sf && chmod +x /tmp/sf
+      - name: (a) apt libxml2 then dynamic
+        run: |
+          sudo apt-get update -qq && (sudo apt-get install -y -qq libxml2 || sudo apt-get install -y -qq libxml2-16) 2>&1 | tail -2
+          find / -name 'libxml2.so*' 2>/dev/null | head
+          ldd /tmp/sl/swiftlint | grep -E "not found|xml|sourcekit" || true
+          /tmp/sl/swiftlint version || echo "dynamic still fails"
+          LINUX_SOURCEKIT_LIB_PATH=/usr/share/swift/usr/lib spike/ios-compare.sh /tmp/sl/swiftlint /tmp/sf /tmp/out-a || true
+          cat /tmp/out-a/exits.txt || true; head -3 /tmp/out-a/lint.txt || true
+      - name: (c) static with SourceKit env
+        run: |
+          LINUX_SOURCEKIT_LIB_PATH=/usr/share/swift/usr/lib SWIFTLINT_DISABLE_SOURCEKIT=0 spike/ios-compare.sh /tmp/sl/swiftlint-static /tmp/sf /tmp/out-c || true
+          cat /tmp/out-c/exits.txt; head -3 /tmp/out-c/lint.txt
+      - name: (d) docker image
         run: |
           start=$(date +%s)
-          swift build -c release --product swift-format --package-path apps/ios/tools/pi-ios-tools --scratch-path /tmp/sfbuild --force-resolved-versions 2>&1 | tail -5
-          echo "build_seconds=$(( $(date +%s) - start ))"
-          /tmp/sfbuild/release/swift-format --version
-      - name: Compare (dynamic)
-        run: spike/ios-compare.sh /tmp/sl/swiftlint /tmp/sfbuild/release/swift-format /tmp/out-dynamic; cat /tmp/out-dynamic/exits.txt; cat /tmp/out-dynamic/sf-format-hash.txt
-      - name: Compare (static)
-        run: spike/ios-compare.sh /tmp/sl/swiftlint-static /tmp/sfbuild/release/swift-format /tmp/out-static; cat /tmp/out-static/exits.txt
+          docker pull -q ghcr.io/realm/swiftlint:0.65.1 && docker image inspect ghcr.io/realm/swiftlint:0.65.1 --format '{{index .RepoDigests 0}}'
+          echo "pull_seconds=$(( $(date +%s) - start ))"
+          cat > /tmp/sl-docker <<'S'
+          #!/bin/sh
+          exec docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:$PWD" -v /tmp:/tmp -w "$PWD" ghcr.io/realm/swiftlint:0.65.1 swiftlint "$@"
+          S
+          sed -i 's/^          //' /tmp/sl-docker; chmod +x /tmp/sl-docker
+          spike/ios-compare.sh /tmp/sl-docker /tmp/sf /tmp/out-d || true
+          cat /tmp/out-d/exits.txt; head -3 /tmp/out-d/lint.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ios-linux-out
+          name: ios-linux-out-2
           path: /tmp/out-*
