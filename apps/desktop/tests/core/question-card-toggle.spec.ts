@@ -4,6 +4,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { desktopIpc } from "../../contracts/ipc";
 import {
   createNamedThread,
+  dropFilesOnComposer,
   getDesktopState,
   type DesktopHarness,
   type PiAppWindow,
@@ -21,7 +22,6 @@ import {
   writeProjectExtension,
 } from "../helpers/electron-app";
 import { dragSelect } from "../helpers/annotations";
-import { dropFilesOnComposer } from "../helpers/native-input";
 import { answerCard } from "../helpers/question-cards";
 
 const extensionSource = (logDir: string) => String.raw`

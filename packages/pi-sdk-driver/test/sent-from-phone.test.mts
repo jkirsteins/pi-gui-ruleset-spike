@@ -97,6 +97,7 @@ await test("a phone message keeps its mark after the session file is reopened", 
   const held = new Promise<void>((resolve) => {
     releaseHeld = resolve;
   });
+  let pumping: Promise<void> | undefined;
   let modelStarted!: () => void;
   const started = new Promise<void>((resolve) => {
     modelStarted = resolve;
@@ -108,11 +109,8 @@ await test("a phone message keeps its mark after the session file is reopened", 
     if (calls === 3) {
       const out = createAssistantMessageEventStream();
       modelStarted();
-      void held.then(() => {
-        const next = reply(model, text);
-        void (async () => {
-          for await (const event of next) out.push(event);
-        })();
+      pumping = held.then(async () => {
+        for await (const event of reply(model, text)) out.push(event);
       });
       return out;
     }
@@ -154,6 +152,7 @@ await test("a phone message keeps its mark after the session file is reopened", 
   releaseHeld();
   await hold;
   await finished;
+  await pumping;
 
   const expected = [
     ["phone idle", "phone"],
