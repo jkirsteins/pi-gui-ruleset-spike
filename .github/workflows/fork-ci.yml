@@ -9,7 +9,7 @@ on:
       - jk
 
 concurrency:
-  group: fork-ci-${{ github.ref }}
+  group: fork-ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
