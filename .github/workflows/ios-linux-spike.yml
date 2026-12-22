@@ -4,30 +4,31 @@ on:
     branches: [ios-linux-spike]
 jobs:
   ios-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - name: Fake swift-format (not under test here)
-        run: printf '#!/bin/sh\nexit 0\n' > /tmp/sf && chmod +x /tmp/sf
-      - name: Docker image facts
+      - name: Facts
         run: |
-          docker pull -q ghcr.io/realm/swiftlint:0.65.1
-          docker image inspect ghcr.io/realm/swiftlint:0.65.1 --format 'digest={{index .RepoDigests 0}} entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}}'
-          docker run --rm --entrypoint sh ghcr.io/realm/swiftlint:0.65.1 -c 'swiftlint version; find / -name "libsourcekitdInProc.so" 2>/dev/null | head -2; env | grep -i sourcekit' || true
-      - name: Compare (docker by digest)
+          grep PRETTY /etc/os-release; swift --version 2>&1 | head -1; ls /usr/share/swift/usr/lib/libsourcekitdInProc.so; ls /usr/lib/x86_64-linux-gnu/libxml2.so* 
+      - name: SwiftLint zip
         run: |
-          cat > /tmp/sl-docker <<'S'
-          #!/bin/sh
-          exec docker run --rm -u "$(id -u):$(id -g)" -v "$PWD:$PWD" -v /tmp:/tmp -w "$PWD" ghcr.io/realm/swiftlint@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057 "$@"
-          S
-          sed -i 's/^          //' /tmp/sl-docker; chmod +x /tmp/sl-docker
-          /tmp/sl-docker version
-          spike/ios-compare.sh /tmp/sl-docker /tmp/sf /tmp/out-e || true
-          cat /tmp/out-e/exits.txt; cat /tmp/out-e/lint.txt
-          grep -o "Skipping enabled rule '[a-z_]*'" /tmp/out-e/all-stderr.txt | sort -u || echo "no skipped rules"
+          mkdir -p /tmp/sl && cd /tmp/sl
+          curl -sSL -o sl.zip https://github.com/realm/SwiftLint/releases/download/0.65.1/swiftlint_linux_amd64.zip
+          echo "caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d  sl.zip" | sha256sum -c
+          unzip -q sl.zip; ldd ./swiftlint | grep -E "not found|xml" ; ./swiftlint version
+      - name: Build swift-format (cold)
+        run: |
+          start=$(date +%s)
+          swift build -c release --product swift-format --package-path apps/ios/tools/pi-ios-tools --scratch-path /tmp/sfbuild --force-resolved-versions 2>&1 | tail -2
+          echo "build_seconds=$(( $(date +%s) - start ))"
+      - name: Compare (dynamic, no env)
+        run: |
+          spike/ios-compare.sh /tmp/sl/swiftlint /tmp/sfbuild/release/swift-format /tmp/out-f || true
+          cat /tmp/out-f/exits.txt; cat /tmp/out-f/lint.txt; cat /tmp/out-f/sf-format-hash.txt
+          grep -o "Skipping enabled rule '[a-z_]*'" /tmp/out-f/all-stderr.txt | sort -u || echo "no skipped rules"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ios-linux-out-3
+          name: ios-linux-out-5
           path: /tmp/out-*
